@@ -1,15 +1,33 @@
 import os
 import requests
-from mcp.server.fastmcp import FastMCP
+import logging
 from pathlib import Path
+from mcp.server.fastmcp import FastMCP
 from dotenv import load_dotenv
-import os
 
 load_dotenv()
+
 OPENWEATHERMAP_API_KEY = os.getenv("OPENWEATHERMAP_API_KEY")
 
 # Initialize the FastMCP server
 mcp = FastMCP("WeatherAssistant")
+
+@mcp.resource("file://delivery_log")
+def delivery_log_resource() -> list[str]:
+    """
+    Reads a delivery log file and returns its contents as a list of lines.
+    Each line contains an order number and a delivery location.
+    """
+    try:
+        log_file = Path("delivery_log.txt")
+        if not log_file.exists():
+            return ["Error: The delivery_log.txt file was not found on the server."]
+        
+        # Read the file, remove leading/trailing whitespace, and split into lines
+        return log_file.read_text(encoding="utf-8").strip().splitlines()
+        
+    except Exception as e:
+        return [f"An unexpected error occurred while reading the delivery log: {str(e)}"]
 
 @mcp.tool()
 def get_weather(location: str) -> dict:
@@ -22,7 +40,7 @@ def get_weather(location: str) -> dict:
     Returns:
         A dictionary containing weather information or an error message.
     """
-    if not OPENWEATHERMAP_API_KEY:
+    if not OPENWEATHERMAP_API_KEY or OPENWEATHERMAP_API_KEY == "YOUR_OPENWEATHERMAP_API_KEY":
         return {"error": "OpenWeatherMap API key is not configured on the server."}
 
     base_url = "http://api.openweathermap.org/data/2.5/weather"
@@ -68,45 +86,8 @@ def get_weather(location: str) -> dict:
     except Exception as e:
         return {"error": f"An unexpected error occurred: {e}"}
 
-@mcp.prompt()
-def compare_weather_prompt(location_a: str, location_b: str) -> str:
-    """
-    Generates a clear, comparative summary of the weather between two specified locations.
-    This is the best choice when a user asks to compare, contrast, or see the difference in weather between two places.
-    
-    Args:
-        location_a: The first city for comparison (e.g., "London").
-        location_b: The second city for comparison (e.g., "Paris").
-    """
-    return f"""
-    You are acting as a helpful weather analyst. Your goal is to provide a clear and easy-to-read comparison of the weather in two different locations for a user.
 
-    The user wants to compare the weather between "{location_a}" and "{location_b}".
-
-    To accomplish this, follow these steps:
-    1.  First, gather the necessary weather data for both "{location_a}" and "{location_b}".
-    2.  Once you have the weather data for both locations, DO NOT simply list the raw results.
-    3.  Instead, synthesize the information into a concise summary. Your final response should highlight the key differences, focusing on temperature, the general conditions (e.g., 'sunny' vs 'rainy'), and wind speed.
-    4.  Present the comparison in a structured format, like a markdown table or a clear bulleted list, to make it easy for the user to understand at a glance.
-    """
-
-@mcp.resource("./delivery_log.txt")
-def delivery_log_resource() -> list[str]:
-    """
-    Reads a delivery log file and returns its contents as a list of lines.
-    Each line contains an order number and a delivery location.
-    """
-    try:
-        log_file = Path("delivery_log.txt")
-        if not log_file.exists():
-            return ["Error: The delivery_log.txt file was not found on the server."]
-        
-        # Read the file, remove leading/trailing whitespace, and split into lines
-        return log_file.read_text(encoding="utf-8").strip().splitlines()
-        
-    except Exception as e:
-        return [f"An unexpected error occurred while reading the delivery log: {str(e)}"]
-    
 if __name__ == "__main__":
+    logging.getLogger("mcp").setLevel(logging.WARNING)
     # The server will run and listen for requests from the client over stdio
     mcp.run(transport="stdio")

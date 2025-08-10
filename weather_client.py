@@ -64,85 +64,75 @@ async def create_graph(session):
 
     return graph.compile(checkpointer=MemorySaver())
 
-async def list_prompts(session):
+async def list_resources(session):
     """
-    Fetches the list of available prompts from the connected server
+    Fetches the list of available resources from the connected server
     and prints them in a user-friendly format.
     """
     try:
-        prompt_response = await session.list_prompts()
+        resource_response = await session.list_resources()
 
-        if not prompt_response or not prompt_response.prompts:
-            print("\nNo prompts were found on the server.")
+        if not resource_response or not resource_response.resources:
+            print("\nNo resources found on the server.")
             return
 
-        print("\nAvailable Prompts and Their Arguments:")
-        print("---------------------------------------")
-        for p in prompt_response.prompts:
-            print(f"Prompt: {p.name}")
-            if p.arguments:
-                arg_list = [f"<{arg.name}>" for arg in p.arguments]
-                print(f"  Arguments: {' '.join(arg_list)}")
-            else:
-                print("  Arguments: None")
+        print("\nAvailable Resources:")
+        print("--------------------")
+        for r in resource_response.resources:
+            # The URI is the unique identifier for the resource
+            print(f"  Resource URI: {r.uri}")
+            # The description comes from the resource function's docstring
+            if r.description:
+                print(f"    Description: {r.description.strip()}")
         
-        print("\nUsage: /prompt <prompt_name> \"arg1\" \"arg2\" ...")
-        print("---------------------------------------")
+        print("\nUsage: /resource <resource_uri>")
+        print("--------------------")
 
     except Exception as e:
-        print(f"Error fetching prompts: {e}")
+        print(f"Error fetching resources: {e}")
 
-async def handle_prompt(session, command: str) -> str | None:
+async def handle_resource(session, command: str) -> str | None:
     """
-    Parses a user command to invoke a specific prompt from the server,
-    then returns the generated prompt text.
+    Parses a user command to fetch a specific resource from the server
+    and returns its content as a single string.
     """
     try:
+        # The command format is "/resource <resource_uri>"
         parts = shlex.split(command.strip())
-        if len(parts) < 2:
-            print("\nUsage: /prompt <prompt_name> \"arg1\" \"arg2\" ...")
+        if len(parts) != 2:
+            print("\nUsage: /resource <resource_uri>")
             return None
 
-        prompt_name = parts[1]
-        user_args = parts[2:]
+        resource_uri = parts[1]
 
-        # Get available prompts from the server to validate against
-        prompt_def_response = await session.list_prompts()
-        if not prompt_def_response or not prompt_def_response.prompts:
-            print("\nError: Could not retrieve any prompts from the server.")
+        print(f"\n--- Fetching resource '{resource_uri}'... ---")
+
+        # Use the session's `read_resource` method with the provided URI
+        response = await session.read_resource(resource_uri)
+
+        if not response or not response.contents:
+            print("Error: Resource not found or content is empty.")
             return None
+
+        # Extract text from all TextContent objects and join them
+        # This handles cases where a resource might be split into multiple parts
+        text_parts = [
+            content.text for content in response.contents if hasattr(content, "text")
+        ]
         
-        # Find the specific prompt definition the user is asking for
-        prompt_def = next((p for p in prompt_def_response.prompts if p.name == prompt_name), None)
+        if not text_parts:
+             print("Error: Resource content is not in a readable text format.")
+             return None
 
-        if not prompt_def:
-            print(f"\nError: Prompt '{prompt_name}' not found on the server.")
-            return None
-
-        # Check if the number of user-provided arguments matches what the prompt expects
-        if len(user_args) != len(prompt_def.arguments):
-            expected_args = [arg.name for arg in prompt_def.arguments]
-            print(f"\nError: Invalid number of arguments for prompt '{prompt_name}'.")
-            print(f"Expected {len(expected_args)} arguments: {', '.join(expected_args)}")
-            return None
+        resource_content = "\n".join(text_parts)
         
-        # Build the argument dictionary
-        arg_dict = {arg.name: val for arg, val in zip(prompt_def.arguments, user_args)}
-
-        # Fetch the prompt from the server using the validated name and arguments
-        prompt_response = await session.get_prompt(prompt_name, arg_dict)
-        
-        # Extract the text content from the response
-        prompt_text = prompt_response.messages[0].content.text
-
-        print("\n--- Prompt loaded successfully. Preparing to execute... ---")
-        # Return the fetched text to be used by the agent
-        return prompt_text
+        print("--- Resource loaded successfully. ---")
+        return resource_content
 
     except Exception as e:
-        print(f"\nAn error occurred during prompt invocation: {e}")
+        print(f"\nAn error occurred while fetching the resource: {e}")
         return None
-
+        
 # Entry point
 async def main():
     async with stdio_client(server_params) as (read, write):
@@ -151,10 +141,10 @@ async def main():
             agent = await create_graph(session)
 
             print("Weather MCP agent is ready.")
-            # Add instructions for the new prompt commands
+            # Add instructions for the new resource commands
             print("Type a question, or use one of the following commands:")
-            print("  /prompts                           - to list available prompts")
-            print("  /prompt <prompt_name> \"args\"...  - to run a specific prompt")
+            print("  /resources                       - to list available resources")
+            print("  /resource <resource_uri>         - to load a resource for the agent")
 
             while True:
                 # This variable will hold the final message to be sent to the agent
@@ -165,28 +155,49 @@ async def main():
                     break
 
                 # --- Command Handling Logic ---
-                if user_input.lower() == "/prompts":
-                    await list_prompts(session)
+                if user_input.lower() == "/resources":
+                    await list_resources(session)
                     continue # Command is done, loop back for next input
 
-                elif user_input.startswith("/prompt"):
-                    # The handle_prompt function now returns the prompt text or None
-                    prompt_text = await handle_prompt(session, user_input)
-                    if prompt_text:
-                        message_to_agent = prompt_text
+                elif user_input.startswith("/resource"):
+                    # Fetch the resource content using our new function
+                    resource_content = await handle_resource(session, user_input)
+
+                    if resource_content:
+                        # Ask the user what action to take on the loaded content
+                        action_prompt = input("Resource loaded. What should I do with this content? (Press Enter to just save to context)\n> ").strip()
+                        
+                        # If user provides an action, combine it with the resource content
+                        if action_prompt:
+                            message_to_agent = f"""
+                            CONTEXT from a loaded resource:
+                            ---
+                            {resource_content}
+                            ---
+                            TASK: {action_prompt}
+                            """
+                        # If user provides no action, create a default message to save the context
+                        else:
+                            print("No action specified. Adding resource content to conversation memory...")
+                            message_to_agent = f"""
+                            Please remember the following context for our conversation. Just acknowledge that you have received it.
+                            ---
+                            CONTEXT:
+                            {resource_content}
+                            ---
+                            """
                     else:
-                        # If prompt fetching failed, loop back for next input
+                        # If resource loading failed, loop back for next input
                         continue
                 
                 else:
                     # For a normal chat message, the message is just the user's input
                     message_to_agent = user_input
 
-                # Final agent invocation
-                # All paths (regular chat or successful prompt) now lead to this single block
+                # --- Final agent invocation ---
+                # All paths (regular chat or successful resource load) now lead to this single block
                 if message_to_agent:
                     try:
-                        # LangGraph expects a list of messages
                         response = await agent.ainvoke(
                             {"messages": [("user", message_to_agent)]},
                             config={"configurable": {"thread_id": "weather-session"}}
