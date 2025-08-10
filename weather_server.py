@@ -43,7 +43,7 @@ def get_weather(location: str) -> dict:
     if not OPENWEATHERMAP_API_KEY or OPENWEATHERMAP_API_KEY == "YOUR_OPENWEATHERMAP_API_KEY":
         return {"error": "OpenWeatherMap API key is not configured on the server."}
 
-    base_url = "http://api.openweathermap.org/data/2.5/weather"
+    base_url = "https://api.openweathermap.org/data/2.5/weather"
     params = {
         "q": location,
         "appid": OPENWEATHERMAP_API_KEY,
@@ -51,7 +51,7 @@ def get_weather(location: str) -> dict:
     }
 
     try:
-        response = requests.get(base_url, params=params)
+        response = requests.get(base_url, params=params, timeout=10)
         response.raise_for_status()  # Raises an HTTPError for bad responses (4xx or 5xx)
 
         data = response.json()

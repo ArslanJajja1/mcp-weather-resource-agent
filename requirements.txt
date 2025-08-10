@@ -6,3 +6,5 @@ langchain-google-genai
 langchain-core
 langchain-mcp-adapters
 python-dotenv
+typing_extensions
+
